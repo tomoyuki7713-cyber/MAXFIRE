@@ -99,6 +99,11 @@ ul{list-style:none;margin:0;padding:0}
         <button id="resume">音が出ないとき: 再生</button>
         <span class="grow"></span>
         <button id="skip" hidden>曲をスキップ</button>
+<div class="volume-control">
+  <button id="mute-btn" type="button">🔊</button>
+  <input type="range" id="volume-slider" min="0" max="100" value="50" aria-label="音量調節" />
+  <span id="volume-value">50%</span>
+</div>
         <span class="muted" id="count"></span>
       </div>
     </section>
