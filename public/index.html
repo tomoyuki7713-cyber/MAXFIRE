@@ -372,4 +372,93 @@ socket.on('playlist', list => {
 });
 
 function parseId(s) {
-  const m = s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/) || s.match(/^([\w-]{1
+  const m = s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/) || s.match(/^([\w-]{11})$/);
+  return m && m[1];
+}
+
+async function fetchVideoTitle(id) {
+  try {
+    const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id));
+    if (r.ok) return { ok: true, title: (await r.json()).title };
+    return { ok: false, title: id };
+  } catch (err) {
+    return { ok: true, title: id };
+  }
+}
+
+let addingSong = false;
+$('#addForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (addingSong) return;
+  const id = parseId($('#url').value.trim());
+  if (!id) return addLog('YouTubeのURLを入力してください', true);
+
+  if (playlist.some(v => v.id === id)) {
+    $('#url').value = '';
+    return addLog('その曲はすでにプレイリストにあります', true);
+  }
+
+  addingSong = true;
+  const res = await fetchVideoTitle(id);
+  if (!res.ok) {
+    addingSong = false;
+    return addLog('その動画は追加できません(非公開、または埋め込み不可)', true);
+  }
+  if (!playlist.some(v => v.id === id)) {
+    playlist.push({ id, title: res.title });
+    $('#url').value = '';
+    savePlaylist();
+  }
+  addingSong = false;
+});
+
+let bulkAdding = false;
+$('#bulkAddBtn').addEventListener('click', async () => {
+  if (bulkAdding) return;
+  const raw = $('#bulkUrls').value;
+  const ids = [...new Set(
+    raw.split(/\r?\n/)
+      .map(line => parseId(line.trim()))
+      .filter(Boolean)
+  )];
+  if (!ids.length) return addLog('有効なYouTubeのURLまたはIDを1行以上貼ってください', true);
+
+  bulkAdding = true;
+  let added = 0, skipped = 0, failed = 0;
+  for (const id of ids) {
+    if (playlist.some(v => v.id === id)) { skipped++; continue; }
+    const res = await fetchVideoTitle(id);
+    if (!res.ok) { failed++; continue; }
+    if (!playlist.some(v => v.id === id)) {
+      playlist.push({ id, title: res.title });
+      added++;
+    }
+  }
+  if (added > 0) savePlaylist();
+  $('#bulkUrls').value = '';
+  addLog(`一括追加完了: ${added}曲追加 / ${skipped}曲重複 / ${failed}曲不可`, true);
+  bulkAdding = false;
+});
+
+playlist = normalizePlaylist(playlist);
+renderPlaylist();
+
+// ---- チャット ----
+function addLog(text, sys, name) {
+  const p = document.createElement('p');
+  if (sys) p.className = 'sys';
+  if (name) { const w = document.createElement('span'); w.className = 'who'; w.textContent = name; p.append(w); }
+  p.append(document.createTextNode(text));
+  const log = $('#log'); log.append(p); log.scrollTop = log.scrollHeight;
+}
+socket.on('chat', m => addLog(m.text, false, m.name));
+socket.on('notice', t => addLog(t, true));
+$('#chatForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const t = $('#msg').value.trim();
+  if (t) socket.emit('chat', t);
+  $('#msg').value = '';
+});
+</script>
+</body>
+</html>
