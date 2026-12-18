@@ -48,6 +48,14 @@ ul{list-style:none;margin:0;padding:0}
 .row{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.8rem;align-items:center}
 .grow{flex:1}
 
+.volume-control{
+  display:inline-flex;align-items:center;gap:.45rem;
+  background:#171a33;border:1px solid var(--line);border-radius:6px;padding:.25rem .55rem;
+}
+#mute-btn{background:transparent;border:0;padding:.1rem;font-size:16px;line-height:1}
+#volume-slider{width:92px;padding:0;cursor:pointer;accent-color:var(--accent)}
+#volume-value{font-size:12px;color:var(--muted);min-width:34px;text-align:right}
+
 .scroll{overflow:auto;min-height:0}
 .queue li{display:flex;gap:.6rem;padding:.2rem 0}
 .queue li.cur{color:var(--accent);font-weight:700}
@@ -100,11 +108,11 @@ ul{list-style:none;margin:0;padding:0}
         <button id="resume">音が出ないとき: 再生</button>
         <span class="grow"></span>
         <button id="skip" hidden>曲をスキップ</button>
-<div class="volume-control">
-  <button id="mute-btn" type="button">🔊</button>
-  <input type="range" id="volume-slider" min="0" max="100" value="50" aria-label="音量調節" />
-  <span id="volume-value">50%</span>
-</div>
+        <div class="volume-control">
+          <button id="mute-btn" type="button" aria-label="ミュート切替">🔊</button>
+          <input type="range" id="volume-slider" min="0" max="100" value="50" aria-label="音量調節" />
+          <span id="volume-value">50%</span>
+        </div>
         <span class="muted" id="count"></span>
       </div>
     </section>
@@ -147,6 +155,67 @@ let player = null, apiReady = false, pending = null, curSeq = 0, durSent = false
 let playlist = [];
 try { playlist = JSON.parse(localStorage.getItem('playlist') || '[]'); } catch (e) {}
 
+// ---- 音量調節 ----
+const volumeSlider = $('#volume-slider');
+const volumeValue = $('#volume-value');
+const muteBtn = $('#mute-btn');
+let currentVolume = Number(localStorage.getItem('turntable_volume') ?? 50);
+if (Number.isNaN(currentVolume)) currentVolume = 50;
+currentVolume = Math.max(0, Math.min(100, currentVolume));
+let isMuted = localStorage.getItem('turntable_muted') === '1';
+let lastNonZeroVolume = currentVolume > 0 ? currentVolume : 50;
+
+function renderVolumeUI() {
+  volumeSlider.value = String(currentVolume);
+  volumeValue.textContent = `${currentVolume}%`;
+  if (isMuted || currentVolume === 0) {
+    muteBtn.textContent = '🔇';
+  } else if (currentVolume < 50) {
+    muteBtn.textContent = '🔉';
+  } else {
+    muteBtn.textContent = '🔊';
+  }
+}
+
+function applyVolume() {
+  renderVolumeUI();
+  if (!player || typeof player.setVolume !== 'function') return;
+  if (isMuted || currentVolume === 0) {
+    player.mute?.();
+  } else {
+    player.unMute?.();
+    player.setVolume(currentVolume);
+  }
+}
+
+renderVolumeUI();
+
+volumeSlider.addEventListener('input', e => {
+  currentVolume = Number(e.target.value);
+  if (currentVolume > 0) {
+    lastNonZeroVolume = currentVolume;
+    isMuted = false;
+  } else {
+    isMuted = true;
+  }
+  localStorage.setItem('turntable_volume', String(currentVolume));
+  localStorage.setItem('turntable_muted', isMuted ? '1' : '0');
+  applyVolume();
+});
+
+muteBtn.addEventListener('click', () => {
+  if (isMuted || currentVolume === 0) {
+    isMuted = false;
+    currentVolume = lastNonZeroVolume > 0 ? lastNonZeroVolume : 50;
+  } else {
+    lastNonZeroVolume = currentVolume;
+    isMuted = true;
+  }
+  localStorage.setItem('turntable_volume', String(currentVolume));
+  localStorage.setItem('turntable_muted', isMuted ? '1' : '0');
+  applyVolume();
+});
+
 // ---- 入室 ----
 $('#name').value = localStorage.getItem('name') || '';
 $('#joinForm').addEventListener('submit', e => {
@@ -171,18 +240,23 @@ function startPlayback(p) {
       videoId: p.video.id,
       playerVars: { playsinline: 1, rel: 0, controls: 0, disablekb: 1, start: Math.floor(p.elapsed), autoplay: 1 },
       events: {
-        onReady: e => e.target.playVideo(),
+        onReady: e => {
+          applyVolume();
+          e.target.playVideo();
+        },
         onStateChange: onState,
         onError: () => { if (isDJ) socket.emit('song:error', { seq: curSeq }); },
       },
     });
   } else {
     player.loadVideoById({ videoId: p.video.id, startSeconds: p.elapsed });
+    applyVolume();
   }
   pending = null;
 }
 
 function onState(e) {
+  if (e.data === YT.PlayerState.PLAYING) applyVolume();
   if (e.data === YT.PlayerState.PLAYING && isDJ && !durSent) {
     durSent = true;
     socket.emit('duration', { seq: curSeq, sec: player.getDuration() });
@@ -203,7 +277,11 @@ socket.on('stop', () => {
   $('#idle').hidden = false;
   $('#disc').classList.remove('spin');
 });
-$('#resume').onclick = () => player && player.playVideo();
+$('#resume').onclick = () => {
+  if (!player) return;
+  applyVolume();
+  player.playVideo?.();
+};
 $('#skip').onclick = () => socket.emit('skip');
 
 // ---- 状態表示 ----
@@ -287,25 +365,6 @@ $('#chatForm').addEventListener('submit', e => {
   if (t) socket.emit('chat', t);
   $('#msg').value = '';
 });
-  <script>
-  document.addEventListener('input', (e) => {
-    if (e.target.id !== 'volume-slider') return;
-    const vol = Number(e.target.value);
-    const valEl = document.getElementById('volume-value');
-    if (valEl) valEl.textContent = `${vol}%`;
-
-    const p = window.ytPlayer || window.player;
-    if (p && typeof p.setVolume === 'function') {
-      if (vol === 0) {
-        p.mute?.();
-      } else {
-        p.unMute?.();
-        p.setVolume(vol);
-      }
-    } else {
-      console.warn('YouTube player not found on window');
-    }
-  });
 </script>
 </body>
 </html>
