@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turntable Room</title>
+<style>
+:root{
+  --bg:#1b1f3b; --panel:#262b52; --line:#3a4080; --text:#edebff; --muted:#a3a8d6;
+  --accent:#ffb703; --ok:#7ae0c3; --bad:#ff7a90;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);
+  font:15px/1.6 "Hiragino Sans","Yu Gothic UI","Noto Sans JP",system-ui,sans-serif}
+button,input{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:.45em .9em;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:#2a1d00;border-color:var(--accent);font-weight:700}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input{background:#171a33;border:1px solid var(--line);border-radius:6px;padding:.5em .7em;width:100%}
+h1,h2{margin:0;font-weight:800;letter-spacing:.02em}
+h2{font-size:15px;color:var(--muted);margin-bottom:.5rem}
+ul{list-style:none;margin:0;padding:0}
+
+#join{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:10}
+#join form{width:min(360px,90vw);display:grid;gap:.8rem}
+#join h1{font-size:34px;line-height:1.2}
+
+#app{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,1fr);gap:1rem;padding:1rem;height:100%}
+.col{display:flex;flex-direction:column;gap:1rem;min-height:0}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:1rem}
+
+.now{display:flex;align-items:center;gap:1rem}
+.disc{flex:none;width:64px;height:64px;border-radius:50%;
+  background:radial-gradient(circle,var(--accent) 0 14%,#10122a 15% 40%,#232850 41% 44%,#10122a 45%);
+  border:1px solid var(--line)}
+.disc.spin{animation:spin 2.4s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.disc.spin{animation:none}}
+.now b{display:block;font-size:17px;line-height:1.4;overflow-wrap:anywhere}
+.muted{color:var(--muted)}
+.stage{position:relative;aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden;margin-top:.8rem}
+.stage iframe,.stage #yt{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.idle{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);text-align:center;padding:1rem}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.8rem;align-items:center}
+.grow{flex:1}
+
+.scroll{overflow:auto;min-height:0}
+.queue li{display:flex;gap:.6rem;padding:.2rem 0}
+.queue li.cur{color:var(--accent);font-weight:700}
+.pl li{display:flex;gap:.4rem;align-items:center;padding:.25rem 0;border-bottom:1px solid var(--line)}
+.pl li span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl button{padding:.15em .5em}
+
+#chat{flex:1;display:flex;flex-direction:column;min-height:240px}
+#log{flex:1;overflow:auto;min-height:0;margin-bottom:.6rem}
+#log p{margin:.15rem 0;overflow-wrap:anywhere}
+#log .sys{color:var(--muted);font-size:13px}
+#log .who{color:var(--ok);font-weight:700;margin-right:.5em}
+
+@media (max-width:760px){
+  html,body{height:auto}
+  #app{grid-template-columns:1fr;height:auto}
+  #chat{min-height:320px}
+}
+</style>
+</head>
+<body>
+
+<div id="join">
+  <form id="joinForm">
+    <h1>Turntable Room</h1>
+    <p class="muted">順番にDJになって、みんなで同じ曲を聴く部屋です。</p>
+    <label>ニックネーム<input id="name" maxlength="20" required autocomplete="nickname"></label>
+    <label>部屋の名前<input id="room" maxlength="30" value="main" required></label>
+    <button class="primary">入室する</button>
+  </form>
+</div>
+
+<div id="app">
+  <div class="col">
+    <section class="box">
+      <div class="now">
+        <div class="disc" id="disc"></div>
+        <div class="grow">
+          <b id="title">まだ曲が流れていません</b>
+          <span class="muted" id="dj">DJ待ちに参加すると、あなたの番で曲が流れます</span>
+        </div>
+      </div>
+      <div class="stage">
+        <div id="yt"></div>
+        <div class="idle" id="idle">DJ待ちに参加して、最初の1曲を流しましょう</div>
+      </div>
+      <div class="row">
+        <button id="up" title="この曲が好き">👍 <span id="upN">0</span></button>
+        <button id="down" title="この曲はいまいち">👎 <span id="downN">0</span></button>
+        <button id="resume">音が出ないとき: 再生</button>
+        <span class="grow"></span>
+        <button id="skip" hidden>曲をスキップ</button>
+        <span class="muted" id="count"></span>
+      </div>
+    </section>
+
+    <section class="box scroll">
+      <h2>DJ待ち</h2>
+      <ul class="queue" id="queue"></ul>
+      <div class="row"><button class="primary" id="qBtn">DJ待ちに参加</button></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="box scroll" style="max-height:42vh">
+      <h2>自分のプレイリスト</h2>
+      <form id="addForm" class="row" style="margin:0 0 .6rem">
+        <input id="url" class="grow" placeholder="YouTubeのURLを貼り付け" aria-label="YouTubeのURL">
+        <button>追加</button>
+      </form>
+      <ul class="pl" id="pl"></ul>
+    </section>
+
+    <section class="box" id="chat">
+      <h2>チャット</h2>
+      <div id="log" aria-live="polite"></div>
+      <form id="chatForm" class="row" style="margin:0">
+        <input id="msg" class="grow" maxlength="300" placeholder="メッセージを入力" aria-label="メッセージ" autocomplete="off">
+        <button>送信</button>
+      </form>
+    </section>
+  </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+const $ = s => document.querySelector(s);
+const socket = io();
+let myId = null, inQueue = false, isDJ = false;
+let player = null, apiReady = false, pending = null, curSeq = 0, durSent = false;
+let playlist = [];
+try { playlist = JSON.parse(localStorage.getItem('playlist') || '[]'); } catch (e) {}
+
+// ---- 入室 ----
+$('#name').value = localStorage.getItem('name') || '';
+$('#joinForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const name = $('#name').value.trim(), room = $('#room').value.trim();
+  localStorage.setItem('name', name);
+  socket.emit('join', { room, name });
+  socket.emit('playlist:set', playlist);
+  $('#join').hidden = true; // この操作が音声再生の許可にもなる
+});
+socket.on('joined', d => { myId = d.id; });
+
+// ---- YouTube再生 ----
+window.onYouTubeIframeAPIReady = () => { apiReady = true; if (pending) startPlayback(pending); };
+
+function startPlayback(p) {
+  pending = p;
+  if (!apiReady) return;
+  if (!player) {
+    player = new YT.Player('yt', {
+      width: '100%', height: '100%',
+      videoId: p.video.id,
+      playerVars: { playsinline: 1, rel: 0, controls: 0, disablekb: 1, start: Math.floor(p.elapsed), autoplay: 1 },
+      events: {
+        onReady: e => e.target.playVideo(),
+        onStateChange: onState,
+        onError: () => { if (isDJ) socket.emit('song:error', { seq: curSeq }); },
+      },
+    });
+  } else {
+    player.loadVideoById({ videoId: p.video.id, startSeconds: p.elapsed });
+  }
+  pending = null;
+}
+
+function onState(e) {
+  if (e.data === YT.PlayerState.PLAYING && isDJ && !durSent) {
+    durSent = true;
+    socket.emit('duration', { seq: curSeq, sec: player.getDuration() });
+  }
+  if (e.data === YT.PlayerState.ENDED && isDJ) socket.emit('ended', { seq: curSeq });
+}
+
+socket.on('play', p => {
+  curSeq = p.seq; durSent = false; isDJ = p.djId === myId;
+  $('#idle').hidden = true;
+  $('#disc').classList.add('spin');
+  $('#skip').hidden = !isDJ;
+  startPlayback(p);
+});
+socket.on('stop', () => {
+  isDJ = false; $('#skip').hidden = true;
+  if (player && player.stopVideo) player.stopVideo();
+  $('#idle').hidden = false;
+  $('#disc').classList.remove('spin');
+});
+$('#resume').onclick = () => player && player.playVideo();
+$('#skip').onclick = () => socket.emit('skip');
+
+// ---- 状態表示 ----
+socket.on('state', s => {
+  const n = s.now;
+  $('#title').textContent = n ? n.video.title : 'まだ曲が流れていません';
+  $('#dj').textContent = n ? `DJ: ${n.djName}` : 'DJ待ちに参加すると、あなたの番で曲が流れます';
+  $('#upN').textContent = n ? n.up : 0;
+  $('#downN').textContent = n ? n.down : 0;
+  $('#count').textContent = `${s.listeners}人が参加中`;
+  const q = $('#queue'); q.replaceChildren();
+  s.queue.forEach((u, i) => {
+    const li = document.createElement('li');
+    li.textContent = `${i === 0 && n ? '▶ ' : ''}${u.name}${u.id === myId ? '(あなた)' : ''}`;
+    if (i === 0 && n) li.className = 'cur';
+    q.append(li);
+  });
+  if (!s.queue.length) { const li = document.createElement('li'); li.className = 'muted'; li.textContent = '誰もいません'; q.append(li); }
+  inQueue = s.queue.some(u => u.id === myId);
+  $('#qBtn').textContent = inQueue ? 'DJ待ちから抜ける' : 'DJ待ちに参加';
+});
+$('#qBtn').onclick = () => {
+  if (!inQueue && !playlist.length) return addLog('先にプレイリストへ曲を追加してください', true);
+  socket.emit(inQueue ? 'queue:leave' : 'queue:join');
+};
+$('#up').onclick = () => socket.emit('vote', 1);
+$('#down').onclick = () => socket.emit('vote', -1);
+
+// ---- プレイリスト ----
+function savePlaylist() {
+  localStorage.setItem('playlist', JSON.stringify(playlist));
+  socket.emit('playlist:set', playlist);
+  renderPlaylist();
+}
+function renderPlaylist() {
+  const ul = $('#pl'); ul.replaceChildren();
+  if (!playlist.length) { const li = document.createElement('li'); li.className = 'muted'; li.textContent = 'URLを貼って曲を追加してください'; ul.append(li); return; }
+  playlist.forEach((v, i) => {
+    const li = document.createElement('li');
+    const t = document.createElement('span'); t.textContent = v.title; t.title = v.title;
+    const top = document.createElement('button'); top.textContent = '先頭へ'; top.disabled = i === 0;
+    top.onclick = () => { playlist.unshift(playlist.splice(i, 1)[0]); savePlaylist(); };
+    const del = document.createElement('button'); del.textContent = '削除';
+    del.onclick = () => { playlist.splice(i, 1); savePlaylist(); };
+    li.append(t, top, del); ul.append(li);
+  });
+}
+socket.on('playlist', list => { playlist = list; localStorage.setItem('playlist', JSON.stringify(list)); renderPlaylist(); });
+
+function parseId(s) {
+  const m = s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/) || s.match(/^([\w-]{11})$/);
+  return m && m[1];
+}
+$('#addForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const id = parseId($('#url').value.trim());
+  if (!id) return addLog('YouTubeのURLを入力してください', true);
+  let title = id;
+  try {
+    const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id));
+    if (r.ok) title = (await r.json()).title;
+    else return addLog('その動画は追加できません(非公開、または埋め込み不可)', true);
+  } catch (err) { /* タイトル取得に失敗してもIDで追加する */ }
+  playlist.push({ id, title }); $('#url').value = ''; savePlaylist();
+});
+renderPlaylist();
+
+// ---- チャット ----
+function addLog(text, sys, name) {
+  const p = document.createElement('p');
+  if (sys) p.className = 'sys';
+  if (name) { const w = document.createElement('span'); w.className = 'who'; w.textContent = name; p.append(w); }
+  p.append(document.createTextNode(text));
+  const log = $('#log'); log.append(p); log.scrollTop = log.scrollHeight;
+}
+socket.on('chat', m => addLog(m.text, false, m.name));
+socket.on('notice', t => addLog(t, true));
+$('#chatForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const t = $('#msg').value.trim();
+  if (t) socket.emit('chat', t);
+  $('#msg').value = '';
+});
+</script>
+</body>
+</html>
