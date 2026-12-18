@@ -15,12 +15,13 @@
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--text);
   font:15px/1.6 "Hiragino Sans","Yu Gothic UI","Noto Sans JP",system-ui,sans-serif}
-button,input{font:inherit;color:inherit}
+button,input,textarea{font:inherit;color:inherit}
 button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:.45em .9em;cursor:pointer}
 button:hover{border-color:var(--accent)}
 button.primary{background:var(--accent);color:#2a1d00;border-color:var(--accent);font-weight:700}
-button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-input{background:#171a33;border:1px solid var(--line);border-radius:6px;padding:.5em .7em;width:100%}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input,textarea{background:#171a33;border:1px solid var(--line);border-radius:6px;padding:.5em .7em;width:100%}
+textarea{resize:vertical}
 h1,h2{margin:0;font-weight:800;letter-spacing:.02em}
 h2{font-size:15px;color:var(--muted);margin-bottom:.5rem}
 ul{list-style:none;margin:0;padding:0}
@@ -137,6 +138,13 @@ ul{list-style:none;margin:0;padding:0}
         <input id="url" class="grow" placeholder="YouTubeのURLを貼り付け" aria-label="YouTubeのURL">
         <button>追加</button>
       </form>
+      <details style="margin:0 0 .6rem">
+        <summary class="muted" style="cursor:pointer;font-size:13px">URLをまとめて貼り付け</summary>
+        <textarea id="bulkUrls" rows="4" placeholder="1行に1つずつ YouTube のURLやIDを貼り付け" style="margin-top:.4rem"></textarea>
+        <div class="row" style="margin-top:.4rem">
+          <button type="button" id="bulkAddBtn">一括追加</button>
+        </div>
+      </details>
       <ul class="pl" id="pl"></ul>
     </section>
 
@@ -275,3 +283,93 @@ socket.on('play', p => {
   curSeq = p.seq; durSent = false; isDJ = p.djId === myId;
   $('#idle').hidden = true;
   $('#disc').classList.add('spin');
+  $('#skip').hidden = !isDJ;
+  startPlayback(p);
+});
+socket.on('stop', () => {
+  isDJ = false; $('#skip').hidden = true;
+  if (player && player.stopVideo) player.stopVideo();
+  $('#idle').hidden = false;
+  $('#disc').classList.remove('spin');
+});
+$('#resume').onclick = () => {
+  if (!player) return;
+  applyVolume();
+  player.playVideo?.();
+};
+$('#skip').onclick = () => socket.emit('skip');
+
+// ---- 状態表示 ----
+socket.on('state', s => {
+  const n = s.now;
+  $('#title').textContent = n ? n.video.title : 'まだ曲が流れていません';
+  $('#dj').textContent = n ? `DJ: ${n.djName}` : 'DJ待ちに参加すると、あなたの番で曲が流れます';
+  $('#upN').textContent = n ? n.up : 0;
+  $('#downN').textContent = n ? n.down : 0;
+  $('#count').textContent = `${s.listeners}人が参加中`;
+  const q = $('#queue'); q.replaceChildren();
+  s.queue.forEach((u, i) => {
+    const li = document.createElement('li');
+    li.textContent = `${i === 0 && n ? '▶ ' : ''}${u.name}${u.id === myId ? '(あなた)' : ''}`;
+    if (i === 0 && n) li.className = 'cur';
+    q.append(li);
+  });
+  if (!s.queue.length) { const li = document.createElement('li'); li.className = 'muted'; li.textContent = '誰もいません'; q.append(li); }
+  inQueue = s.queue.some(u => u.id === myId);
+  $('#qBtn').textContent = inQueue ? 'DJ待ちから抜ける' : 'DJ待ちに参加';
+});
+$('#qBtn').onclick = () => {
+  if (!inQueue && !playlist.length) return addLog('先にプレイリストへ曲を追加してください', true);
+  socket.emit(inQueue ? 'queue:leave' : 'queue:join');
+};
+$('#up').onclick = () => socket.emit('vote', 1);
+$('#down').onclick = () => socket.emit('vote', -1);
+
+// ---- プレイリスト（重複防止・正規化・一括追加込み） ----
+function normalizePlaylist(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push({ id: String(item.id), title: String(item.title || item.id) });
+  }
+  return out;
+}
+
+function savePlaylist(emitToServer = true) {
+  playlist = normalizePlaylist(playlist);
+  localStorage.setItem('playlist', JSON.stringify(playlist));
+  if (emitToServer) socket.emit('playlist:set', playlist);
+  renderPlaylist();
+}
+
+function renderPlaylist() {
+  const ul = $('#pl'); ul.replaceChildren();
+  if (!playlist.length) {
+    const li = document.createElement('li');
+    li.className = 'muted';
+    li.textContent = 'URLを貼って曲を追加してください';
+    ul.append(li);
+    return;
+  }
+  playlist.forEach((v, i) => {
+    const li = document.createElement('li');
+    const t = document.createElement('span'); t.textContent = v.title; t.title = v.title;
+    const top = document.createElement('button'); top.textContent = '先頭へ'; top.disabled = i === 0;
+    top.onclick = () => { playlist.unshift(playlist.splice(i, 1)[0]); savePlaylist(); };
+    const del = document.createElement('button'); del.textContent = '削除';
+    del.onclick = () => { playlist.splice(i, 1); savePlaylist(); };
+    li.append(t, top, del); ul.append(li);
+  });
+}
+
+socket.on('playlist', list => {
+  playlist = normalizePlaylist(list);
+  localStorage.setItem('playlist', JSON.stringify(playlist));
+  renderPlaylist();
+});
+
+function parseId(s) {
+  const m = s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/) || s.match(/^([\w-]{1
