@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Turntable Room</title>
+  <link rel="icon" href="data:," />
 <style>
 :root{
   --bg:#1b1f3b; --panel:#262b52; --line:#3a4080; --text:#edebff; --muted:#a3a8d6;
@@ -286,6 +287,25 @@ $('#chatForm').addEventListener('submit', e => {
   if (t) socket.emit('chat', t);
   $('#msg').value = '';
 });
+  <script>
+  document.addEventListener('input', (e) => {
+    if (e.target.id !== 'volume-slider') return;
+    const vol = Number(e.target.value);
+    const valEl = document.getElementById('volume-value');
+    if (valEl) valEl.textContent = `${vol}%`;
+
+    const p = window.ytPlayer || window.player;
+    if (p && typeof p.setVolume === 'function') {
+      if (vol === 0) {
+        p.mute?.();
+      } else {
+        p.unMute?.();
+        p.setVolume(vol);
+      }
+    } else {
+      console.warn('YouTube player not found on window');
+    }
+  });
 </script>
 </body>
 </html>
